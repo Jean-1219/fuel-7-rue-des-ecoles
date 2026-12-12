@@ -26,6 +26,6 @@
   [headers.values]
     Content-Type = "application/manifest+json"
 
-# Déclenchement automatique chaque lundi à 8h00 (heure Paris)
+# Déclenchement automatique chaque jour à 10h00 (heure de Paris en hiver, 11h en été)
 [functions."fetch-prix-fioul"]
-  schedule = "0 7 * * 1"
+  schedule = "0 9 * * *"
