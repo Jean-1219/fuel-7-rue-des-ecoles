@@ -270,16 +270,16 @@
     <!-- Prix du jour + indicateur -->
     <div class="section">
       <div class="section-title" style="justify-content:space-between">
-        <span>⛽ Prix national du fioul aujourd'hui</span>
+        <span>⛽ Prix du fioul en Corrèze</span>
         <button class="refresh-btn" onclick="loadPrixFioul(true)">↻ Actualiser</button>
       </div>
       <div style="display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:1rem">
         <div>
           <div id="prix-actuel" class="prix-actuel-big">—</div>
-          <div style="font-size:12px;color:var(--text2);margin-top:4px">€/litre — moyenne nationale DGEC</div>
+          <div style="font-size:12px;color:var(--text2);margin-top:4px">€/litre — moyenne Corrèze pour 1000 L (Fioulmarket)</div>
         </div>
         <div style="display:flex;flex-direction:column;gap:6px">
-          <div style="font-size:13px;color:var(--text2)">vs semaine précédente : <span id="prix-variation" style="font-weight:500">—</span></div>
+          <div style="font-size:13px;color:var(--text2)">vs il y a une semaine : <span id="prix-variation" style="font-weight:500">—</span></div>
           <div style="font-size:13px;color:var(--text2)">Dernière mise à jour : <span id="prix-date">—</span></div>
         </div>
       </div>
@@ -296,7 +296,7 @@
     <div class="section">
       <div class="section-title">📈 Évolution du cours sur 6 mois</div>
       <div class="legend">
-        <div class="legend-item"><div class="legend-dot" style="background:#185FA5"></div>Prix national (€/L)</div>
+        <div class="legend-item"><div class="legend-dot" style="background:#185FA5"></div>Prix Corrèze (€/L)</div>
         <div class="legend-item"><div class="legend-dot" style="background:#3A7D1E"></div>Vos achats</div>
         <div class="legend-item"><div class="legend-dot" style="border:1.5px dashed #E24B4A;width:10px;height:10px;border-radius:2px"></div>Prix min historique</div>
       </div>
@@ -309,13 +309,13 @@
       <div id="conseil-achat" class="loading">Analyse en cours…</div>
     </div>
 
-    <!-- Historique des prix DGEC -->
+    <!-- Historique des prix -->
     <div class="section">
-      <div class="section-title">🗓 Historique des prix nationaux</div>
+      <div class="section-title">🗓 Historique des prix</div>
       <div class="tw">
         <table>
           <thead><tr>
-            <th style="width:90px">Semaine</th>
+            <th style="width:90px">Date</th>
             <th style="width:80px">Prix (€/L)</th>
             <th style="width:80px">Variation</th>
             <th>Tendance</th>
@@ -325,7 +325,7 @@
         <div class="empty" id="empty-cours" style="display:none">Aucune donnée de prix disponible.</div>
       </div>
       <div style="font-size:11px;color:var(--text3);margin-top:.75rem">
-        Source : prix moyen national TTC du fioul domestique transmis chaque lundi par la DGEC au Weekly Oil Bulletin de la Commission européenne
+        Source : fioulmarket.fr, prix moyen TTC du fioul ordinaire en Corrèze pour 1000 L, relevé chaque jour ouvré. Jusqu'à fin novembre 2026, et en secours si Fioulmarket ne répond pas : prix moyen national hebdomadaire (DGEC, Weekly Oil Bulletin de la Commission européenne).
       </div>
     </div>
 
@@ -502,9 +502,9 @@ async function loadPrixFioul(forceRefresh = false) {
 
     if (prixFioulData.length > 0) renderCours();
 
-    // 2. Si forceRefresh ou données vieilles de + de 5 jours, appeler la fonction Netlify
+    // 2. Si forceRefresh ou dernier prix de plus d'un jour, appeler la fonction Netlify
     const dernierDate = prixFioulData.length > 0 ? new Date(prixFioulData[prixFioulData.length-1].date) : null;
-    const estVieux = !dernierDate || (new Date() - dernierDate) > 5 * 86400000;
+    const estVieux = !dernierDate || (new Date() - dernierDate) > 86400000;
 
     if (forceRefresh || estVieux) {
       const avertir = msg => { zone.innerHTML = `<div class="alert-banner alert-warning" style="margin-bottom:1rem">⚠️ ${msg}</div>`; };
@@ -515,8 +515,12 @@ async function loadPrixFioul(forceRefresh = false) {
           // Relire la base : on garde tout l'historique, pas seulement ce que la fonction vient de lire
           prixFioulData = await sbGet('prix_fioul_dgec', `?date=gte.${dateStr}&order=date.asc`);
           renderCours();
-          zone.innerHTML = `<div class="alert-banner alert-success" style="margin-bottom:1rem">✅ Cours mis à jour : ${result.count} semaines, dernier relevé le ${fmt(result.data[result.data.length-1].date)}</div>`;
-          setTimeout(() => zone.innerHTML = '', 4000);
+          if (result.avertissement) {
+            avertir(`Fioulmarket ne répond pas (${result.avertissement.replace(/^fioulmarket indisponible \((.*)\)$/, '$1')}). Prix national du bulletin européen utilisé en secours${result.count ? ` : ${result.count} nouvelle(s) semaine(s)` : ', aucune semaine nouvelle'}.`);
+          } else {
+            zone.innerHTML = `<div class="alert-banner alert-success" style="margin-bottom:1rem">✅ Cours mis à jour : ${result.count} jours, dernier prix le ${fmt(result.data[result.data.length-1].date)}</div>`;
+            setTimeout(() => zone.innerHTML = '', 4000);
+          }
         } else {
           avertir(`Mise à jour impossible : ${result.error || ('HTTP ' + r.status)}. Affichage des derniers prix enregistrés.`);
         }
@@ -541,7 +545,11 @@ function renderCours() {
 
   const data = [...prixFioulData].sort((a,b) => a.date.localeCompare(b.date));
   const dernierPrix = data[data.length-1].prix_litre;
-  const avantDernierPrix = data.length > 1 ? data[data.length-2].prix_litre : null;
+  // Prix de référence il y a une semaine : le dernier prix daté d'au moins 7 jours avant le plus récent
+  // (les prix sont quotidiens depuis décembre 2026, hebdomadaires avant)
+  const ilYa7j = new Date(new Date(data[data.length-1].date) - 7 * 86400000).toISOString().slice(0,10);
+  const refSemaine = [...data].reverse().find(d => d.date <= ilYa7j);
+  const avantDernierPrix = refSemaine ? refSemaine.prix_litre : null;
   const prix6m = data.map(d => d.prix_litre);
   const minPrix = Math.min(...prix6m);
   const maxPrix = Math.max(...prix6m);
@@ -551,7 +559,7 @@ function renderCours() {
   document.getElementById('prix-actuel').textContent = fmtPrix(dernierPrix);
   document.getElementById('prix-date').textContent = fmt(data[data.length-1].date);
 
-  // Variation semaine
+  // Variation sur une semaine
   if (avantDernierPrix !== null) {
     const diff = dernierPrix - avantDernierPrix;
     const pct = ((diff / avantDernierPrix) * 100).toFixed(1);
@@ -619,7 +627,8 @@ function renderConseil(data, dernierPrix, minPrix, maxPrix, moyPrix) {
   const position = range > 0 ? (dernierPrix - minPrix) / range : 0.5; // 0 = min, 1 = max
 
   // Tendance récente (3 dernières semaines)
-  const recent = data.slice(-3);
+  const il3sem = new Date(new Date(data[data.length-1].date) - 21 * 86400000).toISOString().slice(0,10);
+  const recent = data.filter(d => d.date >= il3sem);
   const tendance = recent.length >= 2 ?
     (recent[recent.length-1].prix_litre - recent[0].prix_litre) : 0;
 
@@ -662,32 +671,35 @@ function updateChartCours(data, minPrix) {
   const isDark = matchMedia('(prefers-color-scheme:dark)').matches;
   const tc = isDark ? '#B4B2A9' : '#888780', gc = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.06)';
 
-  const labels = data.map(d => fmt(d.date));
-  const prices = data.map(d => d.prix_litre);
-  const minLine = data.map(() => minPrix);
+  // Vrai axe du temps : semaines passées et jours récents sont espacés selon leur date réelle
+  const ts = d => new Date(d + 'T12:00:00Z').getTime();
+  const prices = data.map(d => ({ x: ts(d.date), y: d.prix_litre }));
+  const xMin = prices[0].x, xMax = prices[prices.length-1].x;
+  const minLine = [{ x: xMin, y: minPrix }, { x: xMax, y: minPrix }];
 
-  // Points d'achat personnels
-  const achatsData = new Array(data.length).fill(null);
-  livraisons.filter(l => l.prix).forEach(l => {
-    const idx = data.findIndex(d => d.date >= l.date);
-    if (idx >= 0) achatsData[idx] = l.prix;
-  });
+  // Points d'achat personnels, à leur date réelle
+  const achatsData = livraisons.filter(l => l.prix && ts(l.date) >= xMin && ts(l.date) <= xMax)
+    .map(l => ({ x: ts(l.date), y: l.prix }));
 
+  const fmtTs = t => fmt(new Date(t).toISOString().slice(0, 10));
   if (chartCours) chartCours.destroy();
   chartCours = new Chart(document.getElementById('chartCours'), {
     type: 'line',
-    data: { labels, datasets: [
-      { label: 'Prix national (€/L)', data: prices, borderColor: '#185FA5', backgroundColor: 'rgba(55,138,221,0.07)', fill: true, tension: 0.3, pointRadius: 3, pointBackgroundColor: '#185FA5', borderWidth: 2 },
-      { label: 'Prix min historique', data: minLine, borderColor: '#E24B4A', borderDash: [4,3], borderWidth: 1.5, pointRadius: 0, fill: false },
-      { label: 'Vos achats', data: achatsData, type: 'scatter', backgroundColor: '#3A7D1E', pointRadius: 8, pointStyle: 'triangle', showLine: false }
+    data: { datasets: [
+      { label: 'Prix Corrèze (€/L)', data: prices, borderColor: '#185FA5', backgroundColor: 'rgba(55,138,221,0.07)', fill: true, tension: 0, pointRadius: 2.5, pointBackgroundColor: '#185FA5', borderWidth: 2 },
+      { label: 'Prix min historique', data: minLine, borderColor: '#E24B4A', borderDash: [4,3], borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 0, fill: false },
+      { label: 'Vos achats', data: achatsData, showLine: false, backgroundColor: '#3A7D1E', pointBackgroundColor: '#3A7D1E', pointRadius: 8, pointHoverRadius: 10, pointStyle: 'triangle' }
     ]},
     options: {
       responsive: true, maintainAspectRatio: false,
-      plugins: { legend: { display: false }, tooltip: { callbacks: {
-        label: ctx => ctx.dataset.label + ' : ' + (ctx.parsed.y !== null ? fmtPrix(ctx.parsed.y) + ' €/L' : '')
+      interaction: { mode: 'nearest', intersect: false, axis: 'x' },
+      plugins: { legend: { display: false }, tooltip: { filter: i => i.datasetIndex !== 1, callbacks: {
+        title: items => items.length ? fmtTs(items[0].raw.x) : '',
+        label: ctx => (ctx.datasetIndex === 2 ? 'Votre achat' : 'Prix') + ' : ' + fmtPrix(ctx.raw.y) + ' €/L'
       }}},
       scales: {
-        x: { ticks: { color: tc, maxRotation: 45, font: { size: 10 } }, grid: { color: gc } },
+        x: { type: 'linear', min: xMin, max: xMax, ticks: { color: tc, maxRotation: 45, font: { size: 10 }, maxTicksLimit: 8,
+          callback: v => new Date(v).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) }, grid: { color: gc } },
         y: { ticks: { color: tc, callback: v => fmtPrix(v)+' €', font: { size: 11 } }, grid: { color: gc } }
       }
     }
