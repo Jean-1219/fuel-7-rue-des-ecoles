@@ -131,6 +131,9 @@
   <!-- ══════════════════════════════════════════════════ -->
   <!-- PAGE 1 : MON SUIVI                                -->
   <!-- ══════════════════════════════════════════════════ -->
+  <!-- Alerte prix : visible sur les deux onglets -->
+  <div id="alerte-prix"></div>
+
   <div class="page active" id="page-suivi">
 
     <div id="alert-zone"></div>
@@ -281,6 +284,7 @@
         <div style="display:flex;flex-direction:column;gap:6px">
           <div style="font-size:13px;color:var(--text2)">vs il y a une semaine : <span id="prix-variation" style="font-weight:500">—</span></div>
           <div style="font-size:13px;color:var(--text2)">Dernière mise à jour : <span id="prix-date">—</span></div>
+          <div style="font-size:13px;color:var(--text2)">🔔 Alerte à <span id="alerte-seuil">—</span> €/L : <span id="alerte-ecart" style="font-weight:500">—</span></div>
         </div>
       </div>
 
@@ -364,6 +368,8 @@ let releves = [], livraisons = [], prixFioulData = [], saisons = [];
 let seuilCm = 15, currentTab = 'niveau';
 let chartNiveau = null, chartAnnuel = null, chartCours = null;
 const SEUIL_KEY = 'fuel_seuil_cm';
+// Alerte d'achat : bandeau affiché dès que le dernier prix Corrèze est à ce prix ou en dessous (€/L)
+const SEUIL_PRIX_ALERTE = 1.10;
 
 // ── Navigation ──────────────────────────────────────────────
 function showPage(name) {
@@ -434,6 +440,7 @@ async function loadData() {
     document.getElementById('loading-msg').style.display = 'none';
     document.getElementById('table-zone').style.display = '';
     render();
+    verifierAlertePrix();
   } catch(e) { setSyncLabel('Erreur : '+e.message); document.getElementById('loading-msg').textContent='Erreur de chargement.'; }
   loadSaisons();
 }
@@ -539,6 +546,29 @@ async function loadPrixFioul(forceRefresh = false) {
   }
 }
 
+// ── Alerte prix ──────────────────────────────────────────────
+// Lit le dernier prix enregistré (la fonction Netlify le met à jour chaque jour à 10 h)
+async function verifierAlertePrix(dernier) {
+  try {
+    if (!dernier) {
+      const r = await sbGet('prix_fioul_dgec', '?select=date,prix_litre&order=date.desc&limit=1');
+      dernier = r[0];
+    }
+    const zone = document.getElementById('alerte-prix');
+    if (!dernier) { zone.innerHTML = ''; return; }
+    const atteint = dernier.prix_litre <= SEUIL_PRIX_ALERTE + 1e-9;
+    zone.innerHTML = atteint ? `<div class="alert-banner alert-success" style="margin-bottom:1rem">
+      <span style="font-size:18px;flex-shrink:0">🔔</span>
+      <div><strong>Alerte prix atteinte : ${fmtPrix(dernier.prix_litre)} €/L le ${fmt(dernier.date)}</strong>
+      — sous votre seuil de ${fmtPrix(SEUIL_PRIX_ALERTE)} €/L. C'est le moment de commander !</div></div>` : '';
+    const elS = document.getElementById('alerte-seuil'), elE = document.getElementById('alerte-ecart');
+    elS.textContent = fmtPrix(SEUIL_PRIX_ALERTE);
+    const ecart = (dernier.prix_litre - SEUIL_PRIX_ALERTE) * 100;
+    elE.textContent = atteint ? 'atteinte ✅' : `encore ${ecart.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} c€ de baisse`;
+    elE.style.color = atteint ? 'var(--green-text)' : '';
+  } catch (e) { console.warn('Alerte prix :', e.message); }
+}
+
 // ── Rendu cours du fioul ─────────────────────────────────────
 function renderCours() {
   if (prixFioulData.length === 0) return;
@@ -618,6 +648,7 @@ function renderCours() {
 
   // Graphique cours
   updateChartCours(data, minPrix);
+  verifierAlertePrix(data[data.length-1]);
 }
 
 function renderConseil(data, dernierPrix, minPrix, maxPrix, moyPrix) {
