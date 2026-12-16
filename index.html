@@ -468,7 +468,7 @@ function renderSaisons() {
   document.getElementById('chauffe-etat').innerHTML = enCours
     ? `🟢 Chaudière en marche depuis le ${fmtLong(enCours.debut)} (${nbJours(enCours.debut, today)} jours)`
     : (saisons.length ? `⚪ Chaudière arrêtée depuis le ${fmtLong(saisons[saisons.length-1].fin)}` : '');
-  updateMetrics(buildMerged());
+  const m=buildMerged(); updateMetrics(m); updateAlert(m);
 }
 async function addSaison() {
   const debut = document.getElementById('f-chauffe-debut').value, fin = document.getElementById('f-chauffe-fin').value || null;
@@ -811,6 +811,15 @@ function computeSeasonConso(merged) {
   return { saison: s, conso: td>0 ? tc/td : null, litres: Math.round(tc), jours: Math.round(td) };
 }
 
+// Conso utilisée pour les prévisions (autonomie, alerte seuil bas) :
+// chaudière en marche → conso de la saison en cours ; sinon → conso toute période.
+function consoPrevision(merged) {
+  const cs = computeSeasonConso(merged);
+  if (cs && !cs.saison.fin && cs.conso) return { val: cs.conso, source: 'saison' };
+  const g = computeGlobalConso(merged);
+  return g ? { val: g, source: 'toute période' } : null;
+}
+
 function render() {
   const merged = buildMerged();
   const tbody = document.getElementById('tbody'), emptyMsg = document.getElementById('empty-msg');
@@ -828,17 +837,19 @@ function render() {
 
 function updateMetrics(merged) {
   const niveaux=merged.filter(e=>e.type==='niveau'), livs=merged.filter(e=>e.type==='livraison');
-  const last=niveaux[niveaux.length-1], consoJour=computeGlobalConso(merged);
+  const last=niveaux[niveaux.length-1], consoJour=computeGlobalConso(merged), prev=consoPrevision(merged);
   if(last){
     const l=cmToL(last.cm);
     document.getElementById('m-cm').textContent=last.cm+' cm';
     document.getElementById('m-cm-l').textContent='≈ '+(l!==null?l.toLocaleString('fr-FR')+' L':'—');
     document.getElementById('m-date').textContent=fmt(last.date);
-    if(consoJour&&l!==null){
-      const j=Math.floor(l/consoJour);
+    if(prev&&l!==null){
+      // Autonomie comptée depuis le dernier relevé : niveau estimé aujourd'hui = relevé − conso × jours écoulés
+      const ecoules=Math.max(0,nbJours(last.date,new Date().toISOString().slice(0,10)));
+      const j=Math.max(0,Math.floor((l-prev.val*ecoules)/prev.val));
       document.getElementById('m-auto').textContent=j+' j';
       const de=new Date(); de.setDate(de.getDate()+j);
-      document.getElementById('m-auto-date').textContent='≈ '+fmtLong(de.toISOString().slice(0,10));
+      document.getElementById('m-auto-date').textContent='≈ '+fmtLong(de.toISOString().slice(0,10))+' · conso '+prev.source+' ('+prev.val.toFixed(1)+' L/j)';
     }else{document.getElementById('m-auto').textContent='—';document.getElementById('m-auto-date').textContent='';}
   }
   document.getElementById('m-conso').textContent=consoJour?consoJour.toFixed(1):'—';
@@ -858,7 +869,7 @@ function updateAlert(merged) {
   const niveaux=merged.filter(e=>e.type==='niveau'), last=niveaux[niveaux.length-1];
   const zone=document.getElementById('alert-zone'); if(!last){zone.innerHTML='';return;}
   const lastCm=last.cm, seuilL=cmToL(seuilCm), lastL=cmToL(lastCm);
-  const consoJour=computeGlobalConso(merged); let html='';
+  const p=consoPrevision(merged), consoJour=p?p.val:null; let html='';
   if(lastCm<=seuilCm){
     const j=consoJour&&lastL?Math.floor(lastL/consoJour):null, urgence=j!==null&&j<15;
     html=`<div class="alert-banner ${urgence?'alert-danger':'alert-warning'}"><span style="font-size:18px;flex-shrink:0">${urgence?'🚨':'⚠️'}</span><div><strong>${urgence?'Niveau critique':'Niveau bas'}</strong> — ${lastCm} cm (seuil : ${seuilCm} cm ≈ ${seuilL} L)${j!==null?' — autonomie estimée : '+j+' jour(s).':''}</div></div>`;
