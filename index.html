@@ -143,6 +143,7 @@
       <div class="metric"><div class="metric-label">Dernier relevé</div><div class="metric-value" id="m-date" style="font-size:14px;padding-top:4px">—</div></div>
       <div class="metric"><div class="metric-label">Autonomie estimée</div><div class="metric-value" id="m-auto">—</div><div class="metric-unit" id="m-auto-date"></div></div>
       <div class="metric"><div class="metric-label">Conso moy. (L/j)</div><div class="metric-value" id="m-conso">—</div><div class="metric-unit">toute période</div></div>
+      <div class="metric"><div class="metric-label">Conso moy. saison (L/j)</div><div class="metric-value" id="m-conso-saison">—</div><div class="metric-unit" id="m-conso-saison-unit"></div></div>
       <div class="metric"><div class="metric-label">Total livré</div><div class="metric-value" id="m-livre">—</div><div class="metric-unit">litres</div></div>
       <div class="metric"><div class="metric-label">Coût total estimé</div><div class="metric-value" id="m-cout">—</div><div class="metric-unit">€</div></div>
     </div>
@@ -467,6 +468,7 @@ function renderSaisons() {
   document.getElementById('chauffe-etat').innerHTML = enCours
     ? `🟢 Chaudière en marche depuis le ${fmtLong(enCours.debut)} (${nbJours(enCours.debut, today)} jours)`
     : (saisons.length ? `⚪ Chaudière arrêtée depuis le ${fmtLong(saisons[saisons.length-1].fin)}` : '');
+  updateMetrics(buildMerged());
 }
 async function addSaison() {
   const debut = document.getElementById('f-chauffe-debut').value, fin = document.getElementById('f-chauffe-fin').value || null;
@@ -792,6 +794,23 @@ function computeGlobalConso(merged) {
   return td>0?tc/td:null;
 }
 
+// Conso moyenne depuis la dernière mise en route de la chaudière (saison en cours, ou dernière saison).
+// On ne compte que les intervalles entre deux relevés situés tous deux dans la saison :
+// la consommation d'été (eau chaude seule) n'entre donc pas dans la moyenne.
+function computeSeasonConso(merged) {
+  if (!saisons.length) return null;
+  const s = saisons[saisons.length-1];
+  const fin = s.fin || '9999-12-31';
+  const niveaux = merged.filter(e => e.type==='niveau' && e.date >= s.debut && e.date <= fin);
+  let tc = 0, td = 0;
+  for (let i=1;i<niveaux.length;i++) {
+    const p=niveaux[i-1], c=niveaux[i], days=(new Date(c.date)-new Date(p.date))/86400000;
+    const conso=cmToL(p.cm)+livEntre(p, c, merged)-cmToL(c.cm);
+    if (conso>=0 && days>0) { tc+=conso; td+=days; }
+  }
+  return { saison: s, conso: td>0 ? tc/td : null, litres: Math.round(tc), jours: Math.round(td) };
+}
+
 function render() {
   const merged = buildMerged();
   const tbody = document.getElementById('tbody'), emptyMsg = document.getElementById('empty-msg');
@@ -823,6 +842,13 @@ function updateMetrics(merged) {
     }else{document.getElementById('m-auto').textContent='—';document.getElementById('m-auto-date').textContent='';}
   }
   document.getElementById('m-conso').textContent=consoJour?consoJour.toFixed(1):'—';
+  const cs=computeSeasonConso(merged), elCs=document.getElementById('m-conso-saison'), elCsU=document.getElementById('m-conso-saison-unit');
+  if(!cs){elCs.textContent='—';elCsU.textContent='aucune mise en route saisie';}
+  else{
+    elCs.textContent=cs.conso!==null?cs.conso.toFixed(1):'—';
+    elCsU.textContent=(cs.saison.fin?`du ${fmt(cs.saison.debut)} au ${fmt(cs.saison.fin)}`:`depuis le ${fmt(cs.saison.debut)}`)
+      +(cs.conso!==null?` · ${cs.litres.toLocaleString('fr-FR')} L en ${cs.jours} j`:' · 2 relevés nécessaires');
+  }
   document.getElementById('m-livre').textContent=livs.reduce((s,e)=>s+e.qty,0).toLocaleString('fr-FR');
   const cout=livs.filter(e=>e.prix).reduce((s,e)=>s+e.qty*e.prix,0);
   document.getElementById('m-cout').textContent=cout>0?cout.toLocaleString('fr-FR',{maximumFractionDigits:0}):'—';
